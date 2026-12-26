@@ -4,13 +4,16 @@
 # Ensures sequential, flag-based startup of all systems
 # =====================================================
 
-cd /home/r6pi/Documents/rover_control
-echo " Cleaning old processes......" | tee -a "$LOGILE"
-sudo pkill -f mediamtx
+cd "$(dirname "$0")" || exit 1
+MEDIAMTX_BIN="${MEDIAMTX_BIN:-$HOME/mediamtx}"
+DATE=$(date +"%Y-%m-%d_%H-%M-%S")
+LOGFILE="logs/startup_$DATE.log"
+mkdir -p logs
+echo " Cleaning old processes......" | tee -a "$LOGFILE"
+sudo pkill -x mediamtx
 sudo pkill -f gst-launch-1.0
-sudo pkill -f app.py
+sudo pkill -f rover_app.py
 sleep 2
-LOGFILE="logs/startup_$(date +"%Y-%m-%d_%H-%M-%S").log"
 echo "🚀 Starting Rover Control System (interrupt-safe)" | tee -a $LOGFILE
 
 # Flags
@@ -20,16 +23,14 @@ FLAG_STREAM=0
 FLAG_FLASK=0
 
 # --- Interrupt Handler (Ctrl+C or failure cleanup) ---
-trap 'echo "⚠️  Interrupt caught! Cleaning up..." | tee -a $LOGFILE; pkill -f gst-launch; pkill -f mediamtx; pkill -f app.py; exit 1' INT TERM
+trap 'echo "⚠️  Interrupt caught! Cleaning up..." | tee -a $LOGFILE; pkill -f gst-launch; pkill -x mediamtx; pkill -f rover_app.py; exit 1' INT TERM
 
 # =====================================================
 # STEP 1: Start MediaMTX
 # =====================================================
 echo "🛰️  Launching MediaMTX..." | tee -a $LOGFILE
-#must start nediamtx manually
-#NOTE: disbaled auto mediamtx startup to prevents duplicates
-#nohup /home/r6pi/mediamtx > logs/mediamtx_$DATE.log 2>&1 &
-MEDIAMTX_PID=$!
+# The old copy was stopped above, so this can't start a duplicate
+nohup "$MEDIAMTX_BIN" > "logs/mediamtx_$DATE.log" 2>&1 &
 
 # Wait for port 8554 to open
 for i in {1..20}; do
@@ -88,8 +89,8 @@ fi
 # =====================================================
 if [ $FLAG_STREAM -eq 1 ]; then
     echo "🌐 Launching Flask control server..." | tee -a $LOGFILE
-    source /home/r6pi/Documents/rover_control/venv/bin/activate
-    nohup python3 /home/r6pi/Documents/rover_control/final_version_app.py > logs/flask_$DATE.log 2>&1 &
+    [ -f venv/bin/activate ] && source venv/bin/activate
+    nohup python3 rover_app.py > logs/flask_$DATE.log 2>&1 &
     FLASK_PID=$!
     sleep 3
     if ps -p $FLASK_PID > /dev/null; then

@@ -129,7 +129,7 @@ def main():
             pwm_out = output / 3  # Adjust this scalar to tune max speed
             set_motor(pwm_out)
 
-            if int(t * 5) % 1 == 0:
+            if int(t) != int(t - dt):  # About once a second
                 print(f"Pitch: {pitch:6.2f}° | PWM: {pwm_out:6.1f}%")
 
             time.sleep(0.005)
@@ -139,8 +139,10 @@ def main():
     finally:
         set_motor(0)
         pwm.stop()
-        GPIO.cleanup()
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        GPIO.cleanup()
 

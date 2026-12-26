@@ -1,0 +1,6 @@
+flask
+RPi.GPIO
+smbus
+pyserial
+pynmea2
+psutil

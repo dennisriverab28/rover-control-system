@@ -7,12 +7,27 @@ async function sendCommand(cmd) {
             body: JSON.stringify({ command: cmd }),
             keepalive: true
         });
-        const statusText = document.getElementById("status");
-        statusText.innerText = "Sent: " + cmd;
-        statusText.style.color = (cmd === "stop" || cmd === "S") ? "#ff4444" : "#00ff88";
     } catch (err) {
         console.error("Error sending command:", err);
     }
+}
+
+// === Hold to Drive ===
+// Repeat the command while a button is held. The rover stops by itself if these
+// stop arriving, so losing WiFi can't leave it driving.
+let holdTimer = null;
+
+function hold(cmd) {
+    release(false);
+    sendCommand(cmd);
+    if (cmd !== 'stop') holdTimer = setInterval(() => sendCommand(cmd), 300);
+}
+
+function release(sendStop = true) {
+    const wasHolding = holdTimer !== null;
+    clearInterval(holdTimer);
+    holdTimer = null;
+    if (sendStop && wasHolding) sendCommand('stop');
 }
 
 // === Bind Movement Buttons ===
@@ -22,29 +37,35 @@ window.addEventListener('DOMContentLoaded', () => {
         const cmd = btn.dataset.cmd;
 
         // Mouse
-        btn.addEventListener('mousedown', () => sendCommand(cmd));
-        btn.addEventListener('mouseup', () => sendCommand('stop'));
-        btn.addEventListener('mouseleave', () => sendCommand('stop'));
+        btn.addEventListener('mousedown', () => hold(cmd));
+        btn.addEventListener('mouseup', () => release());
+        btn.addEventListener('mouseleave', () => release());
 
         // Touch
         btn.addEventListener('touchstart', e => {
             e.preventDefault();
-            sendCommand(cmd);
+            hold(cmd);
         });
         btn.addEventListener('touchend', e => {
             e.preventDefault();
-            sendCommand('stop');
+            release();
         });
+        btn.addEventListener('touchcancel', () => release());
     });
 
     // Keyboard
     document.addEventListener('keydown', e => {
         const map = { ArrowUp:'forward', ArrowDown:'backward', ArrowLeft:'left', ArrowRight:'right' };
-        if (map[e.key]) sendCommand(map[e.key]);
+        if (map[e.key] && !e.repeat) hold(map[e.key]);
     });
     document.addEventListener('keyup', e => {
-        if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) sendCommand('stop');
+        if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) release();
     });
+
+    window.addEventListener('blur', () => release());
+
+    // Live video comes from MediaMTX on the same Pi
+    document.getElementById('video').src = `http://${location.hostname}:8889/cam`;
 
     // System Buttons
     document.getElementById('statusBtn').addEventListener('click', getStatus);

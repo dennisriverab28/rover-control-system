@@ -4,7 +4,7 @@
 # Stops and restarts full system in sequence
 # =====================================================
 
-cd /home/r6pi/Documents/rover_control
+cd "$(dirname "$0")"
 
 echo "🔄 Restarting Rover Control System..."
 ./stop_rover.sh

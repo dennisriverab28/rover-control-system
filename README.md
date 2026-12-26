@@ -11,77 +11,77 @@
 </p>
 
 <p align="center">
-  A Raspberry Pi differential-drive rover you drive from a browser. A Flask server serves a live
-  control dashboard — any device on the network can steer it, watch IMU tilt, and read GPS<br>
-  coordinates in real time, with smooth speed ramping and a toggleable IMU auto-balance mode.
+  A Raspberry Pi rover you drive from a web page, with live low-latency video, GPS and a
+  self-leveling camera. Any device on the same network can control it.
+</p>
+
+<p align="center">
+  <i>Digital Communications Lab, Texas Tech University · Dennis Rivera · Quinton · Kohen</i>
 </p>
 
 ---
 
-## ✨ What it does
+## What it does
 
-- 🕹️ **Browser control** — a Flask + HTML/JS dashboard sends `fetch()` calls on button press/release
-  to REST endpoints (`/forward`, `/backward`, `/left`, `/right`, `/stop`, `/speed`, `/balance`).
-- ⚙️ **Differential drive** — an L298N H-bridge with two 1 kHz PWM channels controls left/right
-  motor speed independently, tracked by a `FORWARD/BACKWARD/LEFT/RIGHT/STOP` state machine.
-- 📈 **Speed ramping** — acceleration and deceleration run in separate threads, stepping PWM duty
-  5% every 200 ms; a `threading.Lock` guards the shared speed state.
-- ⚖️ **IMU auto-balance** — `Balance.py` reads an MPU-6050 over I2C in a daemon thread and adjusts
-  motor output to keep the rover level when enabled.
-- 🛰️ **Live GPS** — a background thread streams real-time coordinates to the dashboard.
-- 🔧 **Ops scripts** — `start` / `stop` / `restart` / `check` shell scripts manage the server.
-
-## 🏗 Architecture
+- **Live video:** the camera streams 640x480 video, set to 30 fps. GStreamer encodes it for low latency and
+  MediaMTX serves it to the browser. It runs separately from the controls, so neither slows the other down.
+- **Browser control:** hold the on-screen arrows or your keyboard's arrow keys to drive. Let go to stop.
+- **Lost-connection stop:** the page repeats its command while you hold a button. If those stop for one second, so does the rover.
+- **Camera leveling:** an MPU-6050 motion sensor and a small motor offset the rover's natural tilt. It blends gyro and
+  accelerometer readings, then feeds a PID loop.
+- **GPS:** a background thread reads position, altitude and satellite count.
+- **System panel:** CPU temperature, memory, uptime and camera status, plus reboot and shutdown.
 
 ```mermaid
 flowchart LR
-    UI[Browser dashboard] -->|fetch · REST| FLASK[Flask server]
-    FLASK --> SM[Motor state machine]
-    SM -->|PWM · GPIO| L298N[L298N H-bridge → motors]
-    IMU[MPU-6050 · I2C] -.->|balance thread| SM
-    GPS[GPS module] -.->|background thread| FLASK
+    CAM[Camera] --> GST[GStreamer] --> MTX[MediaMTX] -->|video| UI[Web page]
+    UI -->|drive commands| APP[rover_app.py]
+    APP --> DRV[Motor driver] --> MOT[Drive motors]
+    IMU[MPU-6050] --> BAL[Balance.py] --> LVL[Leveling motor]
+    GPS[GPS] --> APP
+    APP -->|GPS and status| UI
 ```
 
-## 🔌 Hardware
+## Status
 
-| Component | Detail |
-| --------- | ------ |
-| Controller | Raspberry Pi |
-| Motor driver | L298N dual H-bridge |
-| Left motor | IN1 = GPIO 23, IN2 = GPIO 24, ENA = GPIO 12 (PWM) |
-| Right motor | IN3 = GPIO 27, IN4 = GPIO 22, ENB = GPIO 13 (PWM) |
-| IMU | MPU-6050 (I2C) |
-| GPS | UART GPS module |
+The version we demonstrated is `rover_app.py`, originally named `fixed_threading.py`. For a while this repo pointed at an
+unfinished file instead, which is now in `archive/`.
 
-## 🗂 Project structure
+In December 2026 the code was reviewed again with AI help. The lost-connection stop and automatic
+start of the leveling loop were added, and a bug that could leave the rover stuck after a quick stop and start was fixed.
+**These changes are tested with simulated hardware, not on the rover.**
 
-```text
-├── final_version_app.py    # Main Flask app (production version)
-├── archive/                # Earlier iterations (app.py, state-machine refactor, threading fix)
-├── Balance.py / IMU.py     # MPU-6050 balancing + raw IMU reader
-├── gps_module.py           # GPS background thread
-├── static/                 # script.js (controls) + style.css
-├── templates/index.html    # web control interface
-└── *.sh                    # start / stop / restart / check scripts
-```
+**Known limits**
 
-## 🚀 Setup & run
+- Only the left motor's speed ramps. The right motor's speed isn't controlled in software, because the leveling motor uses that pin.
+- Speed ramps up over half a second, but stops are immediate.
+- There is no login. Anyone on the network can drive it, reboot it or shut it down.
+
+## Wiring (BCM pins)
+
+| Part | Pins |
+|---|---|
+| Left motor | 23, 24, PWM 12 |
+| Right motor | 27, 17 |
+| Leveling motor | 5, 6, PWM 13 |
+| MPU-6050 | I2C |
+| GPS | UART (`/dev/ttyAMA0`) |
+
+## Run it
+
+Install [MediaMTX](https://github.com/bluenviron/mediamtx) as `~/mediamtx` (or set `MEDIAMTX_BIN`) and GStreamer, then:
 
 ```bash
-pip install flask RPi.GPIO smbus2     # smbus2 for the MPU-6050; gpsd for GPS
-
-python final_version_app.py
-# or: bash start_rover.sh
+pip install -r requirements.txt
+bash start_rover.sh      # video server, then camera, stream and controls, checking each one
 ```
 
-Then open the Pi's address in a browser on the same network and drive.
+Open `http://<pi-address>:8000`. Use `check_rover.sh`, `restart_rover.sh` and `stop_rover.sh` to manage it.
 
-## 🧰 Stack
+## Team
 
-| Layer | Tech |
-| ----- | ---- |
-| Controller | Raspberry Pi, Python 3 |
-| Server | Flask (REST endpoints) |
-| Frontend | HTML + JavaScript (`fetch`) |
-| Motion | L298N H-bridge, GPIO PWM, threaded speed ramping |
-| Sensing | MPU-6050 IMU (I2C), UART GPS |
+| Who | What |
+|---|---|
+| **Dennis Rivera** | Video pipeline and camera setup, web page and controls, GPS, threading, motor control, some wiring |
+| **Quinton** | Speed ramping and motion sensor, together with Dennis |
+| **Kohen** | Light bar and design help |

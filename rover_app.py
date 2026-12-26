@@ -14,13 +14,6 @@ import gps_module
 gps_module.start_gps()
 
 
-# Ensure Flask can always find templates/static no matter where it's launched
-base_dir = os.path.dirname(os.path.abspath(__file__))
-app = Flask(
-    __name__,
-    template_folder=os.path.join(base_dir, 'templates'),
-    static_folder=os.path.join(base_dir, 'static')
-)
 # -----------------------------------------------------
 # Flask Setup
 # -----------------------------------------------------
@@ -40,7 +33,8 @@ if os.environ.get('WERKZEUG_RUN_MAIN') == 'true' or not hasattr(GPIO, '_initiali
     # Right Motor Pins
     BIN1 = 27
     BIN2 = 17
-   # BPWM = 13
+    # GPIO 13 drives the camera-leveling motor (Balance.py), so the right motor's
+    # speed is not controlled here. Only the left motor ramps.
 
     # Setup outputs
     GPIO.setup(AIN1, GPIO.OUT)
@@ -48,13 +42,10 @@ if os.environ.get('WERKZEUG_RUN_MAIN') == 'true' or not hasattr(GPIO, '_initiali
     GPIO.setup(APWM, GPIO.OUT)
     GPIO.setup(BIN1, GPIO.OUT)
     GPIO.setup(BIN2, GPIO.OUT)
-  #  GPIO.setup(BPWM, GPIO.OUT)
 
     # Initialize PWM at 1 kHz
     pwmA = GPIO.PWM(APWM, 1000)
- #   pwmB = GPIO.PWM(BPWM, 1000)
     pwmA.start(0)
- #   pwmB.start(0)
 
     GPIO._initialized = True
 
@@ -72,60 +63,25 @@ states = {
 }
 
 current_state = states['STOP']
-accel_thread_running = False
-stop_event = threading.Event()
+state_lock = threading.RLock()
 
-# Shared duty cycle
-current_speed = 0  # percentage 0–100
-speed_lock = threading.Lock()
+current_speed = 0          # Duty cycle, 0-100%
+RAMP_STEP = 10             # % per step
+RAMP_INTERVAL = 0.05       # Seconds per step: full speed in half a second
 
-# -----------------------------------------------------
-# Speed Ramping Threads
-# -----------------------------------------------------
+# The page repeats its command while a button is held. If it goes quiet, the
+# connection probably dropped, so stop.
+COMMAND_TIMEOUT = 1.0
+last_command_time = 0.0
 
-def accelerate(direction):
-    """Gradually accelerate while in given direction."""
-    global current_speed, accel_thread_running
-    accel_thread_running = True
-    stop_event.clear()
-
-    print(f"Starting acceleration for {direction}...")
-
-    while not stop_event.is_set() and current_state == direction:
-        with speed_lock:
-            if current_speed < 100:
-                current_speed += 10  # increase by 5% each step
-                if current_speed > 100:
-                    current_speed = 100
-            pwmA.ChangeDutyCycle(current_speed)
- #           pwmB.ChangeDutyCycle(current_speed)
-            print(f"Duty: {current_speed}%")  # optional debug
-        time.sleep(0.05)
-
-    accel_thread_running = False
-    print(f"Acceleration thread for {direction} ended.")
-
-
-def decelerate():
-    """Gradually slow down both motors to stop."""
-    global current_speed, accel_thread_running
-    accel_thread_running = True
-    stop_event.set()  # signal acceleration thread to stop
-
-    print("Starting deceleration...")
-
-    while current_speed > 0:
-        with speed_lock:
-            current_speed -= 10
-            if current_speed < 0:
-                current_speed = 0
-            pwmA.ChangeDutyCycle(current_speed)
- #           pwmB.ChangeDutyCycle(current_speed)
-        print(f"Duty: {current_speed}%")
-        time.sleep(0.05)
-
-    accel_thread_running = False
-    print("Deceleration complete. Motors stopped.")
+# Direction pin levels: (AIN1, AIN2, BIN1, BIN2)
+DIRECTIONS = {
+    'STOP':     (GPIO.LOW, GPIO.LOW, GPIO.LOW, GPIO.LOW),
+    'FORWARD':  (GPIO.HIGH, GPIO.LOW, GPIO.LOW, GPIO.HIGH),
+    'BACKWARD': (GPIO.LOW, GPIO.HIGH, GPIO.HIGH, GPIO.LOW),
+    'LEFT':     (GPIO.HIGH, GPIO.LOW, GPIO.HIGH, GPIO.LOW),
+    'RIGHT':    (GPIO.LOW, GPIO.HIGH, GPIO.LOW, GPIO.HIGH),
+}
 
 
 # -----------------------------------------------------
@@ -133,61 +89,39 @@ def decelerate():
 # -----------------------------------------------------
 
 def mot_state(new_state):
-    """Main motor control state machine."""
-    global current_state, accel_thread_running
+    """Change direction. Speed restarts from zero and ramp_loop() brings it up."""
+    global current_state, current_speed, last_command_time
 
-    # Prevent re-triggering same state
-    if current_state == new_state:
-        return
+    with state_lock:
+        last_command_time = time.monotonic()
+        if current_state == new_state:
+            return
+        print(f"State change: {current_state} -> {new_state}")
+        current_state = new_state
+        current_speed = 0
+        pwmA.ChangeDutyCycle(0)
+        for pin, level in zip((AIN1, AIN2, BIN1, BIN2), DIRECTIONS[new_state]):
+            GPIO.output(pin, level)
 
-    print(f"State change: {current_state} -> {new_state}")
-    current_state = new_state
 
-    match current_state:
-        case 'STOP':
-            GPIO.output(AIN1, GPIO.LOW)
-            GPIO.output(AIN2, GPIO.LOW)
-            GPIO.output(BIN1, GPIO.LOW)
-            GPIO.output(BIN2, GPIO.LOW)
-#            if not accel_thread_running:
-            threading.Thread(target=decelerate, daemon=True).start()
-            print("STOP")
+def ramp_loop():
+    """One background thread: ramp up while moving, and stop if commands stop arriving."""
+    global current_speed
+    while True:
+        with state_lock:
+            if current_state != 'STOP':
+                if time.monotonic() - last_command_time > COMMAND_TIMEOUT:
+                    print("No recent command, stopping.")
+                    mot_state('STOP')
+                elif current_speed < 100:
+                    current_speed = min(100, current_speed + RAMP_STEP)
+                    pwmA.ChangeDutyCycle(current_speed)
+        time.sleep(RAMP_INTERVAL)
 
-        case 'FORWARD':
-            GPIO.output(AIN1, GPIO.HIGH)
-            GPIO.output(AIN2, GPIO.LOW)
-            GPIO.output(BIN1, GPIO.LOW)
-            GPIO.output(BIN2, GPIO.HIGH)
-            if not accel_thread_running:
-                threading.Thread(target=accelerate, args=('FORWARD',), daemon=True).start()
-            print("FORWARD")
 
-        case 'BACKWARD':
-            GPIO.output(AIN1, GPIO.LOW)
-            GPIO.output(AIN2, GPIO.HIGH)
-            GPIO.output(BIN1, GPIO.HIGH)
-            GPIO.output(BIN2, GPIO.LOW)
-            if not accel_thread_running:
-                threading.Thread(target=accelerate, args=('BACKWARD',), daemon=True).start()
-            print("BACKWARD")
-
-        case 'LEFT':
-            GPIO.output(AIN1, GPIO.HIGH)
-            GPIO.output(AIN2, GPIO.LOW)
-            GPIO.output(BIN1, GPIO.HIGH)
-            GPIO.output(BIN2, GPIO.LOW)
-            if not accel_thread_running:
-                threading.Thread(target=accelerate, args=('LEFT',), daemon=True).start()
-            print("LEFT")
-
-        case 'RIGHT':
-            GPIO.output(AIN1, GPIO.LOW)
-            GPIO.output(AIN2, GPIO.HIGH)
-            GPIO.output(BIN1, GPIO.LOW)
-            GPIO.output(BIN2, GPIO.HIGH)
-            if not accel_thread_running:
-                threading.Thread(target=accelerate, args=('RIGHT',), daemon=True).start()
-            print("RIGHT")
+def start_background_threads():
+    threading.Thread(target=ramp_loop, daemon=True).start()
+    threading.Thread(target=Balance.main, daemon=True).start()
 
 
 # -----------------------------------------------------
@@ -213,7 +147,7 @@ def move():
     elif direction == 'stop':
         mot_state('STOP')
     else:
-        print("Invalid command")
+        return jsonify({'status': 'error', 'message': 'Invalid command'}), 400
 
     return jsonify({'status': 'ok', 'command': direction})
 # -----------------------------------------------------
@@ -298,9 +232,12 @@ def ping_location():
 # -----------------------------------------------------
 if __name__ == '__main__':
     try:
+        start_background_threads()
         app.run(host='0.0.0.0', port=8000, debug=False, use_reloader=False)
-        Balance.main()
     except KeyboardInterrupt:
+        pass
+    finally:
         mot_state('STOP')
         GPIO.cleanup()
         print("GPIO cleaned up on exit")
+
