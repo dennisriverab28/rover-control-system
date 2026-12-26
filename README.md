@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Rover Control System" width="100%">
+  <img src="docs/banner.svg" alt="Live-Video Rover Driven From a Web Browser" width="100%">
 </p>
 
 <p align="center">
