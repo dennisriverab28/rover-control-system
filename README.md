@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <i>Digital Communications Lab, Texas Tech University · Dennis Rivera · Quinton · Kohen</i>
+  <i>Digital Communications Lab, Texas Tech University · Dennis Rivera · Quinton Cook · Kohen Yoakum · Aidan La Gaurdia</i>
 </p>
 
 ---
@@ -47,7 +47,7 @@ flowchart LR
 The version we demonstrated is `rover_app.py`, originally named `fixed_threading.py`. For a while this repo pointed at an
 unfinished file instead, which is now in `archive/`.
 
-In December 2026 the code was reviewed again with AI help. The lost-connection stop and automatic
+In December 2026 the code was reviewed again. The lost-connection stop and automatic
 start of the leveling loop were added, and a bug that could leave the rover stuck after a quick stop and start was fixed.
 **These changes are tested with simulated hardware, not on the rover.**
 
@@ -83,5 +83,6 @@ Open `http://<pi-address>:8000`. Use `check_rover.sh`, `restart_rover.sh` and `s
 | Who | What |
 |---|---|
 | **Dennis Rivera** | Video pipeline and camera setup, web page and controls, GPS, threading, motor control, some wiring |
-| **Quinton** | Speed ramping and motion sensor, together with Dennis |
-| **Kohen** | Light bar and design help |
+| **Quinton Cook** | Drive controls, speed ramping and motion sensor, together with Dennis |
+| **Kohen Yoakum** | Wiring, physical layout, light bar and design help |
+| **Aidan La Gaurdia** | Power system and system diagrams |
